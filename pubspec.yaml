@@ -1,0 +1,64 @@
+name: proyecto_movil2
+description: "TallerHN - App móvil para talleres mecánicos (clientes y talleres)."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Estado, inyección de dependencias, navegación y storage local.
+  get: ^4.7.3 # https://pub.dev/packages/get
+  get_storage: ^2.1.1 # https://pub.dev/packages/get_storage
+
+  # Firebase: autenticación, base de datos y notificaciones push.
+  firebase_core: ^3.8.0 # https://pub.dev/packages/firebase_core
+  firebase_auth: ^5.3.1 # https://pub.dev/packages/firebase_auth
+  cloud_firestore: ^5.5.0 # https://pub.dev/packages/cloud_firestore
+  firebase_messaging: ^15.1.5 # https://pub.dev/packages/firebase_messaging
+
+  # Login con Google, con el SDK nativo (más confiable que Generic IDP).
+  google_sign_in: ^7.2.0 # https://pub.dev/packages/google_sign_in
+
+  # Formateo de fechas/horas en español.
+  intl: ^0.20.2 # https://pub.dev/packages/intl
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  # Reglas de lint recomendadas para Flutter.
+  flutter_lints: ^5.0.0 # https://pub.dev/packages/flutter_lints
+  icons_launcher: ^3.1.0
+
+flutter:
+  uses-material-design: true
+
+  # Logo del taller (login_view.dart, registro_view.dart, panel web) y
+  # el logo de Google del botón "Continuar con Google" (login_view.dart).
+  assets:
+    - assets/lottie/logo.png
+    - assets/lottie/google.png
+
+# =====================================================================
+# ÍCONO DE LA APP — generado con icons_launcher (dev_dependency, no
+# se importa en el código de la app, así que no está sujeto a la
+# lista de 8 paquetes de runtime).
+#   dart run icons_launcher:create
+# =====================================================================
+icons_launcher:
+  image_path: "assets/lottie/logo.png"
+  platforms:
+    android:
+      enable: true
+    ios:
+      enable: true
+    web:
+      enable: true
+      image_path: "assets/lottie/logo.png"
+      maskable_image_path: "assets/lottie/logo.png"
+      favicon_path: "assets/lottie/logo.png"

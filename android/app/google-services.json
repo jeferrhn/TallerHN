@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "1074900203993",
+    "project_id": "tallehn",
+    "storage_bucket": "tallehn.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1074900203993:android:3d5b6ebc2ead99f951c1c8",
+        "android_client_info": {
+          "package_name": "com.example.proyecto_movil2"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1074900203993-lbsgi57tjugr12ioaf2uge9m514hc15q.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.proyecto_movil2",
+            "certificate_hash": "55bebf8cc71c2f343917aa15657bbe9fa7ed70ab"
+          }
+        },
+        {
+          "client_id": "1074900203993-24niuj5osu5hru8dvfui15aubtpuhjtc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBY-upIbNb2_P2tLSsY-n6rvee3kkVxkQs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1074900203993-24niuj5osu5hru8dvfui15aubtpuhjtc.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "1074900203993-jqpdoa3eckt9l1atrkibgj0l7g0uugp6.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.proyectoMovil2"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

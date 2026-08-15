@@ -1,0 +1,269 @@
+rules_version = '2';
+
+// =================================================================
+// REGLAS DE SEGURIDAD DE FIRESTORE — TallerHN
+//
+// Reglas básicas solicitadas:
+// 1) Nadie puede leer ni escribir sin haber iniciado sesión.
+// 2) Cada usuario solo puede leer/escribir su propio documento.
+// 3) Colecciones: usuarios, citas, vehiculos, servicios, historial.
+// =================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -----------------------------------------------------------
+    // Helper: true si el usuario autenticado tiene rol == 'taller'
+    // en su propio documento de /usuarios. Se usa para dar permisos
+    // extra (como administrar el catálogo de servicios) sin
+    // necesidad de tocar reglas cada vez que se agregue algo nuevo
+    // exclusivo del taller.
+    // -----------------------------------------------------------
+    function esTaller() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol == 'taller';
+    }
+
+    // Igual que esTaller() pero para rol == 'admin'. El admin gestiona
+    // el panel web (reportes, permisos) — ver PanelWebShell en la app.
+    function esAdmin() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol == 'admin';
+    }
+
+    // El admin tiene los mismos permisos operativos que el taller
+    // (citas, vehículos, servicios, historial) además de gestionar
+    // usuarios — así puede llevar "todo el reporte y manejo" desde
+    // el panel web, no solo ver reportes.
+    function esStaff() {
+      return esTaller() || esAdmin();
+    }
+
+    // -----------------------------------------------------------
+    // REGLA 1: por defecto, TODO está bloqueado. Ninguna colección
+    // que no se declare explícitamente abajo es accesible, ni
+    // autenticado ni sin autenticar.
+    // -----------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------
+    // USUARIOS — clientes, talleres y admins (el campo "rol" adentro
+    // del documento distingue cuál es cuál). El ID del documento es
+    // el UID de Firebase Auth.
+    //
+    // - Lectura: el dueño del documento, o cualquier admin (necesita
+    //   listar a todos en GestionUsuariosView, el panel web).
+    // - Creación: solo el dueño, con rol 'cliente' o 'taller' — nadie
+    //   se autorregistra como admin, esa cuenta se provee aparte.
+    // - Edición, dos casos (basta con que uno se cumpla):
+    //   1) El dueño edita su propio documento (nombre, teléfono,
+    //      tokenFCM), pero "rol" y "uid" no pueden cambiar — así
+    //      nadie se autoasciende de cliente a taller/admin ni al
+    //      revés.
+    //   2) El admin cambia el "rol" y/o "activo" de OTRO usuario, sin
+    //      tocar ningún otro campo — así es como "solo un admin puede
+    //      mover los permisos" (ver AuthController.actualizarRolUsuario).
+    // - Borrado: no se pidió, así que se deja bloqueado.
+    //
+    // 'cliente' / 'taller' / 'admin' deben coincidir siempre con
+    // Roles en lib/Utils/constantes.dart.
+    // -----------------------------------------------------------
+    match /usuarios/{uid} {
+      // El dueño lee su propio documento; el admin puede leer
+      // cualquiera (los necesita listados en GestionUsuariosView).
+      allow read: if request.auth != null && (request.auth.uid == uid || esAdmin());
+
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(
+             ['uid', 'nombre', 'correo', 'rol', 'telefono', 'fechaRegistro', 'activo', 'id']
+           )
+        && request.resource.data.uid is string
+        && request.resource.data.uid == uid
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 0
+        && request.resource.data.correo is string
+        && request.resource.data.correo.size() > 0
+        && request.resource.data.rol is string
+        && (request.resource.data.rol == 'cliente' || request.resource.data.rol == 'taller')
+        && request.resource.data.telefono is string
+        && request.resource.data.fechaRegistro is timestamp
+        && request.resource.data.activo is bool
+        && request.resource.data.id is string;
+
+      allow update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.rol == resource.data.rol
+        && (!('tokenFCM' in request.resource.data)
+            || request.resource.data.tokenFCM is string
+            || request.resource.data.tokenFCM == null);
+
+      // Solo el admin puede mover permisos: cambia el "rol" (y de paso
+      // "activo") de OTRO usuario, sin tocar ningún otro campo del
+      // documento. Así nadie más puede autoascenderse ni degradar a
+      // otro (ver GestionUsuariosView / AuthController.actualizarRolUsuario).
+      allow update: if esAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rol', 'activo'])
+        && request.resource.data.rol is string
+        && (request.resource.data.rol == 'cliente'
+            || request.resource.data.rol == 'taller'
+            || request.resource.data.rol == 'admin')
+        && request.resource.data.activo is bool;
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------
+    // CITAS — el UID del cliente dueño de la cita se guarda en el
+    // campo "clienteId" (igual que lib/Models/cita_model.dart).
+    //
+    // - Lectura: el cliente dueño de la cita, o taller/admin
+    //   (necesita ver todas para gestionarlas en
+    //   gestionar_citas_view.dart / el panel web).
+    // - Creación: el "clienteId" del documento nuevo debe coincidir
+    //   con quien está autenticado — nadie puede agendar una cita a
+    //   nombre de otro usuario.
+    // - Actualización, dos casos (evaluados con OR: basta con que
+    //   uno se cumpla):
+    //   1) El cliente dueño SOLO puede cancelar su propia cita: el
+    //      único campo que puede cambiar es "estado", y el único
+    //      valor nuevo permitido es "cancelada" — así nunca puede
+    //      poner "confirmada" (ni ningún otro estado) ni tocar otro
+    //      campo del documento.
+    //   2) Taller o admin pueden cambiar cualquier estado (confirmar,
+    //      rechazar, marcar en_proceso/completada) sin restricción
+    //      de campos.
+    // - Borrado: no se pidió, se deja bloqueado.
+    // -----------------------------------------------------------
+    match /citas/{citaId} {
+      allow read: if request.auth != null
+        && (request.auth.uid == resource.data.clienteId || esStaff());
+
+      allow create: if request.auth != null
+        && request.resource.data.clienteId == request.auth.uid;
+
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.clienteId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado'])
+        && request.resource.data.estado == 'cancelada';
+
+      allow update: if esStaff();
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------
+    // VEHICULOS — el UID del cliente dueño se guarda en el campo
+    // "clienteId" (igual que lib/Models/vehiculo_model.dart).
+    //
+    // - Lectura: el cliente dueño del vehículo, o taller/admin
+    //   (necesita ver todos para gestionarlos en
+    //   actualizar_estado_view.dart / el panel web).
+    // - Creación: el cliente registra su propio vehículo — el
+    //   "clienteId" del documento nuevo debe coincidir con quien
+    //   está autenticado, y el estado inicial siempre debe ser
+    //   "en_espera" (no se puede crear un vehículo ya "listo" o
+    //   "en_proceso", saltándose el flujo normal).
+    // - Actualización: SOLO taller/admin puede actualizar (cambiar
+    //   estado, observaciones e historialEstados) —
+    //   VehiculoController.actualizarEstado además exige del lado
+    //   de la app que sea el técnico asignado, pero esa validación
+    //   más fina no está aquí. El cliente no puede actualizar su
+    //   vehículo una vez creado.
+    // - Borrado: no se pidió, se deja bloqueado.
+    // -----------------------------------------------------------
+    match /vehiculos/{vehiculoId} {
+      allow read: if request.auth != null
+        && (request.auth.uid == resource.data.clienteId || esStaff());
+
+      allow create: if request.auth != null
+        && request.resource.data.clienteId == request.auth.uid
+        && request.resource.data.estado == 'en_espera';
+
+      allow update: if esStaff();
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------
+    // SERVICIOS — catálogo del taller (nombre, precio, duración).
+    //
+    // - Lectura: cualquier autenticado puede leer los servicios
+    //   ACTIVOS (para el catálogo del cliente). Taller/admin además
+    //   pueden leer los inactivos (los necesita para administrarlos
+    //   en admin_servicios_view.dart, que lista TODOS).
+    // - Crear/editar (incluye desactivar, que es un update poniendo
+    //   activo: false): solo taller/admin, y siempre exigiendo que
+    //   el documento resultante tenga nombre no vacío y precio > 0.
+    // - Borrado físico: no se pidió, se deja bloqueado (desactivar
+    //   ya cubre "quitarlo" del catálogo sin perder el historial).
+    // -----------------------------------------------------------
+    match /servicios/{servicioId} {
+      allow read: if request.auth != null
+        && (resource.data.activo == true || esStaff());
+
+      allow create: if esStaff()
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 0
+        && request.resource.data.precio is number
+        && request.resource.data.precio > 0;
+
+      allow update: if esStaff()
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 0
+        && request.resource.data.precio is number
+        && request.resource.data.precio > 0;
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------
+    // HISTORIAL — registro de servicios pasados de un vehículo (ver
+    // lib/Controllers/historial_controller.dart). Cada documento
+    // guarda "vehiculoId" y "tecnicoId", pero NO un "clienteId"
+    // directo — para saber si quien pide leer es el dueño, hay que
+    // ir a buscar el vehículo correspondiente y revisar SU
+    // "clienteId" (igual idea que esStaff(), con get()).
+    //
+    // - Lectura: el cliente dueño del vehículo asociado, o
+    //   taller/admin.
+    // - Creación: solo taller/admin, y el "tecnicoId" del registro
+    //   debe coincidir con quien está autenticado — nadie puede
+    //   crear un registro a nombre de otro técnico.
+    // - Edición y borrado: nadie, ni siquiera taller/admin — el
+    //   historial es un registro permanente.
+    // -----------------------------------------------------------
+    match /historial/{historialId} {
+      allow read: if request.auth != null
+        && (esStaff()
+            || get(/databases/$(database)/documents/vehiculos/$(resource.data.vehiculoId)).data.clienteId
+                == request.auth.uid);
+
+      allow create: if esStaff()
+        && request.resource.data.vehiculoId is string
+        && request.resource.data.vehiculoId.size() > 0
+        && request.resource.data.tecnicoId == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // -----------------------------------------------------------
+    // COMPATIBILIDAD — colecciones que la app YA usa hoy en
+    // producción (login/registro y logging). Se dejan activas para
+    // no romper lo que ya funciona. Si "clientes" se va a migrar a
+    // "usuarios", avisa y se quita esta sección en un próximo paso.
+    // -----------------------------------------------------------
+    match /clientes/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /logs/{logId} {
+      // create: if true porque un login fallido ocurre ANTES de
+      // autenticarse (todavía no hay request.auth.uid).
+      allow create: if true;
+      allow read, update, delete: if false;
+    }
+  }
+}
